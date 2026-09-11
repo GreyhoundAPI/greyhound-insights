@@ -1,4 +1,4 @@
-# greyhound-insights
+# AI Greyhound Racing Insights
 
 **Natural-language greyhound racing analytics.** Ask questions about greyhound racing data in plain English — trainers, tracks, dogs, form, trap bias, recent results — and get a grounded, data-backed answer. `greyhound-insights` turns your question into [GreyhoundAPI](https://greyhoundapi.com) calls using an LLM (OpenAI or Anthropic/Claude), fetches the **real** racing data, and answers with the numbers it actually used.
 
