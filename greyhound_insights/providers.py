@@ -15,6 +15,7 @@ default you find here.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import urllib.error
@@ -81,7 +82,7 @@ def _post_json(url: str, headers: Dict[str, str], payload: dict, timeout: float)
         if changed is not None:
             return _post_json(url, headers, changed, timeout)
         raise ProviderError("HTTP {} from {}: {}".format(exc.code, url, detail[:400])) from None
-    except OSError as exc:  # no connection, or one that went quiet part way
+    except (OSError, http.client.HTTPException) as exc:  # no connection, or one that stopped part way
         raise ProviderError("Request to {} failed: {}".format(url, getattr(exc, "reason", exc))) from None
 
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "greyhound-insights"
-version = "1.0.0"
+version = "1.0.1"
 description = "Natural-language greyhound racing analytics: ask questions in plain English and get grounded, data-backed answers from GreyhoundAPI using an LLM (OpenAI or Claude). A tool-using agent over greyhound racing data, statistics and results."
 readme = "README.md"
 requires-python = ">=3.9"

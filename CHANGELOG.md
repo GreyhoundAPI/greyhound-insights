@@ -1,5 +1,9 @@
 # Changes
 
+## 1.0.1
+
+- An answer from the model that breaks off part way raises `ProviderError`, like any other lost connection. Before, Python's own `IncompleteRead` came through.
+
 ## 1.0.0
 
 - The first release on PyPI: `pip install greyhound-insights`.
