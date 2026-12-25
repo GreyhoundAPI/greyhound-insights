@@ -3,7 +3,7 @@ Tool registry for greyhound-insights.
 
 Each tool wraps a GreyhoundAPI SDK endpoint with an LLM-facing JSON schema. The
 agent picks tools; the registry executes them against the API and returns compact
-JSON. Errors — including sandbox 403s — are returned as data the model can reason
+JSON. Errors, a plan refusal included, are returned as data the model can reason
 about, never raised into the agent loop.
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ _INT = {"type": "integer"}
 def _list_races(client, region=None, date=None, status=None, limit=20):
     p: Dict[str, Any] = {"limit": min(int(limit or 20), 25)}
     if region: p["region"] = region
-    if date: p["date"] = date
+    if date: p["date_from"] = p["date_to"] = date
     if status: p["status"] = status
     return client.races(**p)
 
@@ -85,7 +85,7 @@ def _get_track(client, track_id):
 def _track_races(client, track_id, status=None, date=None, limit=20):
     p: Dict[str, Any] = {"limit": min(int(limit or 20), 25)}
     if status: p["status"] = status
-    if date: p["date"] = date
+    if date: p["date_from"] = p["date_to"] = date
     return client.track_races(track_id, **p)
 
 
@@ -113,7 +113,7 @@ def default_tools() -> List[Tool]:
              _obj({"region": {**_STR, "description": "GB or AU"},
                    "limit": {**_INT, "description": "max rows (default 20)"}}), _latest_results),
         Tool("find_dog",
-             "Find a dog by name. Returns candidate dogs with their dog_id — call this before get_dog or dog_form.",
+             "Find a dog by name. Returns candidate dogs with their dog_id: call this before get_dog or dog_form.",
              _obj({"name": {**_STR, "description": "dog name or part of it"}, "limit": _INT}, ["name"]), _find_dog),
         Tool("get_dog",
              "A dog's profile: sex, age, sire, dam, trainer and career summary.",
@@ -125,7 +125,7 @@ def default_tools() -> List[Tool]:
              "Races two dogs have both run in, and how they finished relative to each other.",
              _obj({"dog_id": _INT, "rival_id": _INT}, ["dog_id", "rival_id"]), _dog_h2h),
         Tool("find_trainer",
-             "Find a trainer by name. Returns candidates with trainer_id — call this before trainer_results.",
+             "Find a trainer by name. Returns candidates with trainer_id: call this before trainer_results.",
              _obj({"name": _STR, "limit": _INT}, ["name"]), _find_trainer),
         Tool("trainer_results",
              "A trainer's recent runners and results (their dogs' recent finishing positions).",
@@ -148,27 +148,43 @@ def default_tools() -> List[Tool]:
     ]
 
 
-def _compact(obj: Any, max_items: int = 15, max_chars: int = 4000) -> str:
-    """Trim an API envelope to a token-friendly JSON string for the model."""
-    data = obj.get("data") if isinstance(obj, dict) else obj
+def _lean(value: Any) -> Any:
+    """The same data without its empty fields, which cost the model tokens and say nothing."""
+    if isinstance(value, dict):
+        return {k: v for k, v in ((k, _lean(v)) for k, v in value.items()) if v not in (None, "", [], {})}
+    if isinstance(value, list):
+        return [_lean(v) for v in value]
+    return value
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(value, default=str, separators=(",", ":"))
+
+
+def _compact(obj: Any, max_items: int = 15, max_chars: int = 16000) -> str:
+    """Trim an API answer to what a model can use. What comes out is always whole JSON."""
+    data = _lean(obj.get("data") if isinstance(obj, dict) else obj)
     meta = obj.get("meta") if isinstance(obj, dict) else None
+    out: Dict[str, Any] = {"data": data}
     if isinstance(data, list):
-        total = len(data)
-        shown = data[:max_items]
-        out: Dict[str, Any] = {"data": shown}
-        if total > len(shown):
-            out["note"] = "{} more not shown; use filters or 'limit'.".format(total - len(shown))
+        if len(data) > max_items:
+            out["data"] = data[:max_items]
+            out["note"] = "{} more not shown; use filters or 'limit'.".format(len(data) - max_items)
         if isinstance(meta, dict) and meta.get("next_cursor"):
             out["next_cursor"] = meta["next_cursor"]
-    else:
-        out = {"data": data}
-    s = json.dumps(out, default=str)
-    if len(s) > max_chars and isinstance(out.get("data"), list) and out["data"]:
-        keep = max(1, int(len(out["data"]) * max_chars / max(len(s), 1)))
-        out["data"] = out["data"][:keep]
-        out["note"] = "truncated to fit — ask a narrower question or set 'limit'."
-        s = json.dumps(out, default=str)
-    return s[:max_chars]
+        while len(_dump(out)) > max_chars and len(out["data"]) > 1:
+            out["data"] = out["data"][:len(out["data"]) // 2]
+            out["note"] = "Shortened to {} rows. Ask a narrower question for the rest.".format(len(out["data"]))
+    elif isinstance(data, dict):
+        gone: List[str] = []
+        while len(_dump(out)) > max_chars and len(data) > 1:
+            # The largest part goes first, so the short facts are kept.
+            largest = max(data, key=lambda k: len(_dump(data[k])))
+            data = {k: v for k, v in data.items() if k != largest}
+            gone.append(largest)
+            out = {"data": data, "note": "Too long to show: {}.".format(", ".join(gone))}
+    text = _dump(out)
+    return text if len(text) <= max_chars * 2 else _dump({"error": "The answer is too long to use. Ask a narrower question."})
 
 
 class ToolRegistry:
@@ -194,12 +210,12 @@ class ToolRegistry:
             result = tool.fn(client, **args)
         except TypeError as exc:
             return json.dumps({"error": "bad arguments for {}: {}".format(name, exc)})
-        except Exception as exc:  # includes the SDK's HTTP/API errors — surface, don't crash the loop
+        except Exception as exc:  # includes the SDK's HTTP/API errors, surface, don't crash the loop
             status = getattr(exc, "status", None)
             payload = {"error": "{}{}".format((str(status) + " ") if status else "", str(exc))}
             if status == 403:
-                payload["hint"] = ("Sandbox keys only expose ~the last month of data on a few tracks "
-                                   "(romford, nottingham, sandown-park-au). Try a sandbox track or a recent date.")
+                payload["hint"] = ("A free key reads yesterday's racing. Today, older days and some "
+                                   "endpoints need a paid plan. Try yesterday's date, or say what is missing.")
             return json.dumps(payload)
         return _compact(result)
 

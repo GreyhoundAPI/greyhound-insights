@@ -1,10 +1,10 @@
 """
-greyhound-insights — a natural-language analytics SDK for greyhound racing data.
+greyhound-insights: a natural-language analytics SDK for greyhound racing data.
 
 Ask questions about greyhound racing in plain English and get grounded,
 data-backed answers. greyhound-insights turns a question into GreyhoundAPI
 calls with an LLM (OpenAI or Anthropic/Claude), fetches the real racing data,
-and answers with the numbers it used — a retrieval-grounded agent over greyhound
+and answers with the numbers it used, a retrieval-grounded agent over greyhound
 racing statistics and results, not a guess.
 
     from greyhound_insights import GreyhoundInsights, OpenAIProvider
@@ -12,8 +12,8 @@ racing statistics and results, not a guess.
     gi = GreyhoundInsights(OpenAIProvider(model="gpt-4o-mini"), api_key="gapi_...")
     print(gi.ask("Which trainer had the most winners at Romford last month?").answer)
 
-Everything is experimental analysis for research and education — not betting
-advice. Get a GreyhoundAPI key (free sandbox available) at https://greyhoundapi.com.
+Everything is experimental analysis for research and education, not betting
+advice. Get a GreyhoundAPI key (a free one is available) at https://greyhoundapi.com.
 """
 from .core import GreyhoundInsights, Insight, InsightsError, DISCLAIMER
 from .providers import (
@@ -27,7 +27,7 @@ from .providers import (
 )
 from .tools import Tool, ToolRegistry, default_registry, default_tools
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "GreyhoundInsights",

@@ -10,7 +10,7 @@ Keys are read from the environment by default:
     OpenAIProvider    -> OPENAI_API_KEY
     AnthropicProvider -> ANTHROPIC_API_KEY
 
-Model names change over time — pass ``model=`` explicitly rather than trusting a
+Model names change over time, pass ``model=`` explicitly rather than trusting a
 default you find here.
 """
 from __future__ import annotations
@@ -40,6 +40,8 @@ class Turn:
     """One model turn: free text, tool calls, or both."""
     text: Optional[str] = None
     tool_calls: List[ToolCall] = field(default_factory=list)
+    # The answer exactly as it came, for a service that wants it back whole on the next call.
+    raw: Any = None
 
 
 class Provider:
@@ -48,8 +50,19 @@ class Provider:
     name = "provider"
 
     def run(self, system: str, messages: List[dict], tools: List[dict],
-            *, temperature: float = 0.1, max_tokens: int = 1024) -> Turn:
+            *, temperature: float = 0.1, max_tokens: int = 4096) -> Turn:
         raise NotImplementedError
+
+
+def _without_refused(payload: dict, detail: str) -> Optional[dict]:
+    """The same request without the setting a model has just refused, or None when it was about something else."""
+    if "max_tokens" in payload and "max_completion_tokens" in detail:
+        changed = {k: v for k, v in payload.items() if k != "max_tokens"}
+        changed["max_completion_tokens"] = payload["max_tokens"]
+        return changed
+    if "temperature" in payload and "temperature" in detail:
+        return {k: v for k, v in payload.items() if k != "temperature"}
+    return None
 
 
 def _post_json(url: str, headers: Dict[str, str], payload: dict, timeout: float) -> dict:
@@ -63,9 +76,13 @@ def _post_json(url: str, headers: Dict[str, str], payload: dict, timeout: float)
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")
+        # Newer models take no temperature, and some want the limit under another name. The answer says which.
+        changed = _without_refused(payload, detail) if exc.code == 400 else None
+        if changed is not None:
+            return _post_json(url, headers, changed, timeout)
         raise ProviderError("HTTP {} from {}: {}".format(exc.code, url, detail[:400])) from None
-    except urllib.error.URLError as exc:
-        raise ProviderError("Request to {} failed: {}".format(url, exc.reason)) from None
+    except OSError as exc:  # no connection, or one that went quiet part way
+        raise ProviderError("Request to {} failed: {}".format(url, getattr(exc, "reason", exc))) from None
 
 
 class OpenAIProvider(Provider):
@@ -82,7 +99,7 @@ class OpenAIProvider(Provider):
         if not self.api_key:
             raise ProviderError("OpenAIProvider: set OPENAI_API_KEY or pass api_key=.")
 
-    def run(self, system, messages, tools, *, temperature=0.1, max_tokens=1024):
+    def run(self, system, messages, tools, *, temperature=0.1, max_tokens=4096):
         oai: List[dict] = [{"role": "system", "content": system}]
         for m in messages:
             role = m["role"]
@@ -134,10 +151,11 @@ class AnthropicProvider(Provider):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.version = anthropic_version
+        self._tools: List[dict] = []
         if not self.api_key:
             raise ProviderError("AnthropicProvider: set ANTHROPIC_API_KEY or pass api_key=.")
 
-    def run(self, system, messages, tools, *, temperature=0.1, max_tokens=1024):
+    def run(self, system, messages, tools, *, temperature=0.1, max_tokens=4096):
         anth: List[dict] = []
         i = 0
         while i < len(messages):
@@ -147,11 +165,13 @@ class AnthropicProvider(Provider):
                 anth.append({"role": "user", "content": [{"type": "text", "text": m["content"]}]})
                 i += 1
             elif role == "assistant":
-                content: List[dict] = []
-                if m.get("content"):
-                    content.append({"type": "text", "text": m["content"]})
-                for tc in m.get("tool_calls", []):
-                    content.append({"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments})
+                # A thinking model must be given its own blocks back unchanged.
+                content: List[dict] = list(m.get("raw") or [])
+                if not content:
+                    if m.get("content"):
+                        content.append({"type": "text", "text": m["content"]})
+                    for tc in m.get("tool_calls", []):
+                        content.append({"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments})
                 anth.append({"role": "assistant", "content": content})
                 i += 1
             elif role == "tool":
@@ -167,8 +187,12 @@ class AnthropicProvider(Provider):
         payload: Dict[str, Any] = {"model": self.model, "max_tokens": max_tokens,
                                    "temperature": temperature, "system": system, "messages": anth}
         if tools:
-            payload["tools"] = [{"name": t["name"], "description": t["description"],
-                                 "input_schema": t["parameters"]} for t in tools]
+            self._tools = [{"name": t["name"], "description": t["description"],
+                            "input_schema": t["parameters"]} for t in tools]
+            payload["tools"] = self._tools
+        elif self._tools and any(m["role"] == "tool" for m in messages):
+            # The tools must still be named once they have been used, even when no more may be called.
+            payload["tools"], payload["tool_choice"] = self._tools, {"type": "none"}
         data = _post_json(self.base_url + "/messages",
                           {"x-api-key": self.api_key, "anthropic-version": self.version}, payload, self.timeout)
         blocks = data.get("content", []) or []
@@ -183,7 +207,7 @@ class AnthropicProvider(Provider):
                 inp = b.get("input", {})
                 calls.append(ToolCall(id=b.get("id", ""), name=b.get("name", ""),
                                       arguments=inp if isinstance(inp, dict) else {}))
-        return Turn(text=("".join(texts) or None), tool_calls=calls)
+        return Turn(text=("".join(texts) or None), tool_calls=calls, raw=blocks)
 
 
 class CallableProvider(Provider):
@@ -195,5 +219,5 @@ class CallableProvider(Provider):
         self._fn = fn
         self.model = "callable"
 
-    def run(self, system, messages, tools, *, temperature=0.1, max_tokens=1024):
+    def run(self, system, messages, tools, *, temperature=0.1, max_tokens=4096):
         return self._fn(system, messages, tools)

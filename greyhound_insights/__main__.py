@@ -3,7 +3,7 @@ Command line for greyhound-insights.
 
     python -m greyhound_insights ask "which trainer had the most winners at Romford last month?"
     python -m greyhound_insights ask "how does trap 1 do at Nottingham over 500m?" \
-        --provider anthropic --model claude-3-5-haiku-latest --trace
+        --provider anthropic --model claude-haiku-5-5 --trace
     python -m greyhound_insights tools
 
 Set GREYHOUNDAPI_KEY plus the provider key (OPENAI_API_KEY or ANTHROPIC_API_KEY).
@@ -24,7 +24,7 @@ def _make_provider(name: str, model):
     if name == "openai":
         return OpenAIProvider(model=model or "gpt-4o-mini")
     if name == "anthropic":
-        return AnthropicProvider(model=model or "claude-3-5-haiku-latest")
+        return AnthropicProvider(model=model or "claude-haiku-5-5")
     raise InsightsError("unknown provider: {}".format(name))
 
 

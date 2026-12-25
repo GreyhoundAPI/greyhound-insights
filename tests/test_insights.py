@@ -1,11 +1,13 @@
 """
-Offline tests for greyhound-insights — no network, no LLM, no SDK required.
+Offline tests for greyhound-insights: no network, no LLM, no SDK required.
 
 The agent loop is exercised with a scripted CallableProvider and a FakeClient
 that returns canned GreyhoundAPI-shaped envelopes.
 """
 import json
 import unittest
+
+from greyhound_insights import tools
 
 from greyhound_insights import (
     GreyhoundInsights,
@@ -35,7 +37,7 @@ class FakeClient:
         raise RuntimeError("boom")  # exercise the error path
 
 
-class SandboxError(Exception):
+class PlanError(Exception):
     def __init__(self, msg, status):
         super().__init__(msg)
         self.status = status
@@ -65,14 +67,14 @@ class RegistryTests(unittest.TestCase):
         out = default_registry().execute("track_stats", {"track_id": 1}, FakeClient())
         self.assertIn("error", json.loads(out))
 
-    def test_403_carries_sandbox_hint(self):
+    def test_403_says_what_a_free_key_reads(self):
         class C:
             def track_stats(self, track_id):
-                raise SandboxError("upgrade_required", 403)
+                raise PlanError("upgrade_required", 403)
         obj = json.loads(default_registry().execute("track_stats", {"track_id": 9}, C()))
         self.assertIn("error", obj)
         self.assertIn("hint", obj)
-        self.assertIn("sandbox", obj["hint"].lower())
+        self.assertIn("yesterday", obj["hint"].lower())
 
     def test_unknown_tool(self):
         self.assertIn("error", json.loads(default_registry().execute("nope", {}, FakeClient())))
@@ -119,6 +121,20 @@ class LoopTests(unittest.TestCase):
         result = gi.ask("something open-ended")
         self.assertTrue(result.answer)
         self.assertEqual(len(result.steps), 2)  # two tool rounds before the forced answer
+
+
+class CompactTests(unittest.TestCase):
+    def test_a_long_race_stays_whole(self):
+        runners = [{"trap": n, "dog_name": "Dog %d" % n, "empty": None, "notes": "x" * 900} for n in range(1, 7)]
+        got = json.loads(tools._compact({"data": {"race_id": 1, "weather": {"text": "y" * 20000}, "runners": runners}}))
+        self.assertEqual([r["trap"] for r in got["data"]["runners"]], [1, 2, 3, 4, 5, 6])
+        self.assertNotIn("empty", got["data"]["runners"][0])
+        self.assertIn("weather", got["note"])
+
+    def test_a_long_list_is_cut_at_a_row(self):
+        got = json.loads(tools._compact({"data": [{"n": n, "text": "z" * 4000} for n in range(40)], "meta": {"next_cursor": "c"}}))
+        self.assertLess(len(got["data"]), 15)
+        self.assertEqual(got["next_cursor"], "c")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 """
 greyhound-insights core: a grounded, tool-using analyst over GreyhoundAPI.
 
-``GreyhoundInsights.ask(question)`` runs a short agent loop — the model chooses
-API tools, the SDK fetches real racing data, the results feed back — then returns
+``GreyhoundInsights.ask(question)`` runs a short agent loop, the model chooses
+API tools, the SDK fetches real racing data, the results feed back, then returns
 a plain-English answer grounded in that data, plus the tool trace. It never
 invents figures; if the data isn't there, it says so.
 """
@@ -29,15 +29,13 @@ DISCLAIMER = (
 
 _SYSTEM = (
     "You are a data analyst for greyhound racing, working over the GreyhoundAPI. "
-    "Answer the user's question using ONLY data returned by the tools — never invent "
+    "Answer the user's question using ONLY data returned by the tools: never invent "
     "races, dogs, trainers, prices, times or results. Work step by step: decide which "
-    "tools to call, call them (you may call several, and call more after seeing results — "
+    "tools to call, call them (you may call several, and call more after seeing results, "
     "for example find_trainer then trainer_results, or list_tracks then track_stats), then "
     "give a clear, concise answer that cites the concrete figures and names you used. If the "
-    "needed data isn't available — a tool returns an error, or the record is outside the "
-    "sandbox — say so plainly instead of guessing. A free sandbox key exposes only roughly "
-    "the last month of data on a few tracks (romford, nottingham, sandown-park-au); if a "
-    "question needs more than that, say it's outside the sandbox. Prefer exact numbers over "
+    "needed data isn't available, because a tool returns an error or the key's plan does not "
+    "reach it, say so plainly instead of guessing. A free key reads yesterday's racing only. Prefer exact numbers over "
     "vague claims and keep the answer tight. This is research and education, not betting advice."
 )
 
@@ -78,7 +76,7 @@ class GreyhoundInsights:
     def _model(self) -> str:
         return getattr(self.provider, "model", None) or getattr(self.provider, "name", "model")
 
-    def ask(self, question: str, *, temperature: float = 0.1, max_tokens: int = 1024) -> Insight:
+    def ask(self, question: str, *, temperature: float = 0.1, max_tokens: int = 4096) -> Insight:
         tools = self.registry.schemas()
         messages: List[dict] = [{"role": "user", "content": str(question)}]
         steps: List[Dict[str, Any]] = []
@@ -88,7 +86,7 @@ class GreyhoundInsights:
             if not turn.tool_calls:
                 return Insight(question=str(question), answer=(turn.text or "").strip(),
                                steps=steps, model=self._model())
-            messages.append({"role": "assistant", "content": turn.text, "tool_calls": turn.tool_calls})
+            messages.append({"role": "assistant", "content": turn.text, "tool_calls": turn.tool_calls, "raw": turn.raw})
             for tc in turn.tool_calls:
                 result = self.registry.execute(tc.name, tc.arguments, self.data)
                 steps.append({"tool": tc.name, "arguments": tc.arguments,

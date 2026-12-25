@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "greyhound-insights"
-version = "0.1.0"
+version = "1.0.0"
 description = "Natural-language greyhound racing analytics: ask questions in plain English and get grounded, data-backed answers from GreyhoundAPI using an LLM (OpenAI or Claude). A tool-using agent over greyhound racing data, statistics and results."
 readme = "README.md"
-requires-python = ">=3.8"
-license = { text = "MIT" }
+requires-python = ">=3.9"
+license = "MIT"
 authors = [{ name = "GreyhoundAPI" }]
 keywords = [
   "greyhound", "greyhound-racing", "greyhound-data", "greyhound-statistics",
@@ -19,24 +19,27 @@ keywords = [
   "function-calling", "openai", "anthropic", "claude", "assistant", "chatbot",
   "data-analysis", "analytics", "greyhoundapi", "python", "sdk",
 ]
-dependencies = ["greyhoundapi>=1.0"]
+dependencies = ["greyhoundapi>=2.0"]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
 [project.scripts]
 greyhound-insights = "greyhound_insights.__main__:main"
 
 [project.urls]
+Changelog = "https://github.com/GreyhoundAPI/greyhound-insights/blob/main/CHANGELOG.md"
+Support = "https://greyhoundapi.com/support"
 Homepage = "https://greyhoundapi.com"
 Documentation = "https://greyhoundapi.com/documentation"
-"AI Lab" = "https://greyhoundapi.com/lab"
 Source = "https://github.com/GreyhoundAPI/greyhound-insights"
 Issues = "https://github.com/GreyhoundAPI/greyhound-insights/issues"
 

@@ -1,5 +1,5 @@
 """
-Provider conversion tests — no network. We monkeypatch ``providers._post_json``
+Provider conversion tests: no network. We monkeypatch ``providers._post_json``
 to capture the exact request payloads and assert the normalised transcript is
 converted correctly for a full tool-calling round trip.
 """
@@ -78,6 +78,23 @@ class AnthropicConversionTests(unittest.TestCase):
         self.assertEqual(msgs[2]["role"], "user")
         self.assertEqual(msgs[2]["content"][0]["type"], "tool_result")
         self.assertEqual(msgs[2]["content"][0]["tool_use_id"], "c1")
+
+    def test_a_thinking_model_and_a_spent_budget(self):
+        payloads = []
+        thought = [{"type": "thinking", "thinking": "hm", "signature": "sig"},
+                   {"type": "tool_use", "id": "c1", "name": "find_trainer", "input": {"name": "Test"}}]
+
+        def fake(url, headers, payload, timeout):
+            payloads.append(payload)
+            return {"content": [{"type": "text", "text": "Answer."}] if payload.get("tool_choice") else thought}
+
+        providers._post_json = fake
+        gi = GreyhoundInsights(AnthropicProvider(model="claude-x", api_key="k"), client=FakeClient(), max_steps=2)
+        self.assertEqual(gi.ask("q").answer, "Answer.")
+        # Its own blocks go back unchanged, and the tools are still named on the last call.
+        self.assertEqual(payloads[1]["messages"][1]["content"], thought)
+        self.assertEqual(payloads[2]["tool_choice"], {"type": "none"})
+        self.assertTrue(payloads[2]["tools"])
 
 
 if __name__ == "__main__":
