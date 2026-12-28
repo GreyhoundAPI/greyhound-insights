@@ -1,5 +1,11 @@
 # Changes
 
+## 1.0.2
+
+- `--provider` and `--model` can stand after the command too, as the README shows them. Before, that ended in "unrecognized arguments".
+- The model sees every track. Lists were cut at 15 rows, so in a region with more tracks some could not be found by name. Other lists hold up to 25 rows, which is the most the tools ask for.
+- The tools say that Ireland is there as well: `GB`, `AU` or `IE`.
+
 ## 1.0.1
 
 - An answer from the model that breaks off part way raises `ProviderError`, like any other lost connection. Before, Python's own `IncompleteRead` came through.

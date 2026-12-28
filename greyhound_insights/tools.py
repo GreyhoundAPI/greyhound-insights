@@ -19,6 +19,8 @@ class Tool:
     description: str
     parameters: Dict[str, Any]
     fn: Callable[..., Any]
+    max_items: int = 25
+    """The most rows of a list that reach the model. No tool here asks for more than 25, but for the tracks."""
 
 
 def _obj(props: Dict[str, Any], required=None) -> Dict[str, Any]:
@@ -75,7 +77,10 @@ def _trainer_results(client, trainer_id, limit=20):
 def _list_tracks(client, region=None):
     p: Dict[str, Any] = {}
     if region: p["region"] = region
-    return client.tracks(**p)
+    answer = client.tracks(**p)
+    # Every track, with only what tells them apart: the model has to see them all to find one by its name.
+    rows = [{k: t.get(k) for k in ("track_id", "name", "region", "distances")} for t in answer.get("data") or []]
+    return {**answer, "data": rows}
 
 
 def _get_track(client, track_id):
@@ -100,8 +105,8 @@ def _reference(client):
 def default_tools() -> List[Tool]:
     return [
         Tool("list_races",
-             "List races, optionally filtered by region (GB or AU), date (YYYY-MM-DD) or status (scheduled, complete). Returns race_id, track, grade, distance and status.",
-             _obj({"region": {**_STR, "description": "GB or AU"},
+             "List races, optionally filtered by region (GB, AU or IE), date (YYYY-MM-DD) or status (scheduled, complete). Returns race_id, track, grade, distance and status.",
+             _obj({"region": {**_STR, "description": "GB, AU or IE"},
                    "date": {**_STR, "description": "YYYY-MM-DD"},
                    "status": {**_STR, "description": "scheduled | complete | off | results_pending"},
                    "limit": {**_INT, "description": "max rows (default 20)"}}), _list_races),
@@ -110,7 +115,7 @@ def default_tools() -> List[Tool]:
              _obj({"race_id": {**_INT, "description": "the race_id"}}, ["race_id"]), _get_race),
         Tool("latest_results",
              "The most recent completed races with their results. Good for 'recent winners' questions.",
-             _obj({"region": {**_STR, "description": "GB or AU"},
+             _obj({"region": {**_STR, "description": "GB, AU or IE"},
                    "limit": {**_INT, "description": "max rows (default 20)"}}), _latest_results),
         Tool("find_dog",
              "Find a dog by name. Returns candidate dogs with their dog_id: call this before get_dog or dog_form.",
@@ -131,8 +136,8 @@ def default_tools() -> List[Tool]:
              "A trainer's recent runners and results (their dogs' recent finishing positions).",
              _obj({"trainer_id": _INT, "limit": _INT}, ["trainer_id"]), _trainer_results),
         Tool("list_tracks",
-             "All tracks with track_id, region and slug. Use to resolve a track name to a track_id.",
-             _obj({"region": {**_STR, "description": "GB or AU"}}), _list_tracks),
+             "All tracks that have raced lately, with track_id, name, region and distances. Use to resolve a track name to a track_id.",
+             _obj({"region": {**_STR, "description": "GB, AU or IE"}}), _list_tracks, max_items=500),
         Tool("get_track",
              "Detail for one track.",
              _obj({"track_id": _INT}, ["track_id"]), _get_track),
@@ -161,7 +166,7 @@ def _dump(value: Any) -> str:
     return json.dumps(value, default=str, separators=(",", ":"))
 
 
-def _compact(obj: Any, max_items: int = 15, max_chars: int = 16000) -> str:
+def _compact(obj: Any, max_items: int = 25, max_chars: int = 16000) -> str:
     """Trim an API answer to what a model can use. What comes out is always whole JSON."""
     data = _lean(obj.get("data") if isinstance(obj, dict) else obj)
     meta = obj.get("meta") if isinstance(obj, dict) else None
@@ -169,7 +174,7 @@ def _compact(obj: Any, max_items: int = 15, max_chars: int = 16000) -> str:
     if isinstance(data, list):
         if len(data) > max_items:
             out["data"] = data[:max_items]
-            out["note"] = "{} more not shown; use filters or 'limit'.".format(len(data) - max_items)
+            out["note"] = "{} more not shown. Ask a narrower question for the rest.".format(len(data) - max_items)
         if isinstance(meta, dict) and meta.get("next_cursor"):
             out["next_cursor"] = meta["next_cursor"]
         while len(_dump(out)) > max_chars and len(out["data"]) > 1:
@@ -217,7 +222,7 @@ class ToolRegistry:
                 payload["hint"] = ("A free key reads yesterday's racing. Today, older days and some "
                                    "endpoints need a paid plan. Try yesterday's date, or say what is missing.")
             return json.dumps(payload)
-        return _compact(result)
+        return _compact(result, tool.max_items)
 
 
 def default_registry() -> ToolRegistry:

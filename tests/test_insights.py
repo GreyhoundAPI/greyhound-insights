@@ -33,6 +33,10 @@ class FakeClient:
     def races(self, **params):
         return {"data": [{"race_id": i, "track": "Romford", "grade": "A1"} for i in range(40)], "meta": {}}
 
+    def tracks(self, region=None):
+        return {"data": [{"track_id": i, "name": "Track %d" % i, "slug": "t%d" % i, "region": region, "timezone": "Europe/London",
+                          "active": True, "distances": [265, 480], "grades": ["A1"] * 40, "coordinates": {"lat": 1, "lng": 2}} for i in range(60)], "meta": {}}
+
     def track_stats(self, track_id):
         raise RuntimeError("boom")  # exercise the error path
 
@@ -60,8 +64,19 @@ class RegistryTests(unittest.TestCase):
     def test_execute_caps_long_lists(self):
         out = default_registry().execute("list_races", {"limit": 100}, FakeClient())
         obj = json.loads(out)
-        self.assertLessEqual(len(obj["data"]), 15)
+        self.assertEqual(len(obj["data"]), 25)
         self.assertIn("note", obj)
+
+    def test_every_track_reaches_the_model(self):
+        obj = json.loads(default_registry().execute("list_tracks", {"region": "GB"}, FakeClient()))
+        self.assertEqual(len(obj["data"]), 60)
+        self.assertNotIn("note", obj)
+        self.assertEqual(obj["data"][59], {"track_id": 59, "name": "Track 59", "region": "GB", "distances": [265, 480]})
+
+    def test_the_tools_know_ireland(self):
+        said = json.dumps(default_registry().schemas())
+        self.assertIn("GB, AU or IE", said)
+        self.assertNotIn("GB or AU", said)
 
     def test_errors_are_data_not_exceptions(self):
         out = default_registry().execute("track_stats", {"track_id": 1}, FakeClient())
@@ -135,6 +150,26 @@ class CompactTests(unittest.TestCase):
         got = json.loads(tools._compact({"data": [{"n": n, "text": "z" * 4000} for n in range(40)], "meta": {"next_cursor": "c"}}))
         self.assertLess(len(got["data"]), 15)
         self.assertEqual(got["next_cursor"], "c")
+
+
+class CommandTests(unittest.TestCase):
+    def test_the_provider_before_or_after_the_command(self):
+        from greyhound_insights import __main__ as cli
+        made = []
+
+        def make(name, model):
+            made.append((name, model))
+            raise cli.InsightsError("far enough")
+
+        before, cli._make_provider = cli._make_provider, make
+        try:
+            for args in (["--provider", "anthropic", "--model", "m", "ask", "q", "--trace"],
+                         ["ask", "q", "--provider", "anthropic", "--model", "m", "--trace"],
+                         ["--model", "m", "ask", "q", "--provider", "anthropic"], ["ask", "q"]):
+                self.assertEqual(cli.main(args), 1)
+        finally:
+            cli._make_provider = before
+        self.assertEqual(made, [("anthropic", "m")] * 3 + [("openai", None)])
 
 
 if __name__ == "__main__":

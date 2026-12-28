@@ -28,17 +28,24 @@ def _make_provider(name: str, model):
     raise InsightsError("unknown provider: {}".format(name))
 
 
+def _choices(parser, first: bool) -> None:
+    """The model choices, before the command or after it. After it they only count when they are given."""
+    parser.add_argument("--provider", choices=["openai", "anthropic"], default="openai" if first else argparse.SUPPRESS,
+                        help="LLM provider (default openai)")
+    parser.add_argument("--model", default=None if first else argparse.SUPPRESS,
+                        help="model name (default depends on provider)")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="greyhound-insights",
         description="Ask natural-language questions about greyhound racing data (grounded in GreyhoundAPI).")
-    parser.add_argument("--provider", choices=["openai", "anthropic"], default="openai",
-                        help="LLM provider (default openai)")
-    parser.add_argument("--model", default=None, help="model name (default depends on provider)")
+    _choices(parser, first=True)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_ask = sub.add_parser("ask", help="ask a question")
     p_ask.add_argument("question")
+    _choices(p_ask, first=False)
     p_ask.add_argument("--max-steps", type=int, default=6, help="max tool-calling rounds (default 6)")
     p_ask.add_argument("--trace", action="store_true", help="print the tools the model called (to stderr)")
     p_ask.add_argument("--json", action="store_true", help="print the full result as JSON")
